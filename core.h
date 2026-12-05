@@ -225,6 +225,16 @@ void loop();
 // پیام کامل config از هاب (JSON: {"type":"config","local":{enabled,key,version,port}}) — از هر Task
 void applyConfig(const char* json, size_t len);
 bool keySet();
+bool hubFirst();                            // a home hub was named; the cloud address stays
+void watchHub();                            // mDNS for _titihub._tcp, a few times a minute
+bool ignoreHub();                           // advanced: do not use a hub on this LAN
+void setIgnoreHub(bool on);
+bool hubAlive();                            // a hub was seen on this LAN inside the hold
+bool leaveHub();                            // hold expired, auth skip, or ignore
+void noteHubRefused();                      // hub MQTT rejected this module; cloud, then hub again
+int8_t hubServerIndex();                    // enabled server named "hub", or -1
+int8_t cloudServerIndex(int8_t from);       // next enabled server that is not the hub
+uint32_t keyRevision();                     // نسخهٔ کلید محلی؛ در state به سرور می‌رود
 uint16_t port();
 String addr();                              // نشانی خصوصی برد در شبکهٔ خانه؛ خالی اگر ندارد
 // تغییری که بدون سرور انجام شد (فرمان محلی یا قاعدهٔ آفلاین)؛ بعداً گزارش می‌شود

@@ -24,7 +24,7 @@
 //  ۱) هویت و نسخه
 // -------------------------------------------------------------------------------------
 #define FW_NAME     "TiTi Relay-8"      // نام نمایشی محصول
-#define FW_MODEL    "TR8-ESP32"         // مدل (در منو و کنسول سریال نمایش داده می‌شود)
+#define FW_MODEL    "TR8-CPU"           // مدل (در منو و کنسول سریال نمایش داده می‌شود)
 #define FW_VERSION  "1.0.0"             // نسخه؛ با آپدیت از پلتفرم مقایسه می‌شود
 #define FW_VER_HEX  0x0100              // همان نسخه برای Modbus (رجیستر Input 3): بالا = major، پایین = minor
 
@@ -62,22 +62,32 @@ static constexpr uint8_t PIN_RS485_TX = 17;
 
 // --- کلید کانفیگ ------------------------------------------------------------------------
 // دیپ‌سوئیچ آدرس (AD1..AD7) حذف شد: آدرس Modbus از منو است و پایه‌های آزادشده به ماژول LAN
-// (W5500) رسیدند. فقط کلید حالت تنظیمات می‌ماند: COMMON به +3.3V، مقاومت 4.7k پایین‌کش، روشن = HIGH.
-static constexpr uint8_t PIN_CONFIG = 26;                    // کلید کانفیگ (همان AD8 قبلی)
+// (W5500) رسیدند. کلید حالت تنظیمات روی GPIO39 است. این پایه فقط ورودی است و پول داخلی
+// ندارد: COMMON به +3.3V، مقاومت 4.7k پایین‌کش بیرونی، روشن = HIGH. برنامه INPUT می‌گذارد.
+// کلید کانفیگ GPIO39 است و ریست W5500 روی GPIO26. رلهٔ ۸ روی GPIO12 می‌ماند تا آن پایه جداگانه
+// بازکاری شود.
+static constexpr uint8_t PIN_CONFIG = 39;
 
 // --- LAN: ماژول W5500 روی SPI (پایه‌های دیپ‌سوئیچ قبلی) ----------------------------------
-// SCK، MOSI و CS خروجی‌اند؛ MISO و INT ورودی (GPIO34..39 فقط ورودی‌اند و برای همین مناسب‌اند).
-// RST وصل نیست (W5500 با برق خودش ریست می‌شود)؛ اگر روی برد سیم شد، شمارهٔ پایه را بدهید.
-// GPIO36 و GPIO39 آزاد می‌مانند (فقط ورودی). برد بدون W5500: HAS_LAN را 0 کنید.
+// SCK، MOSI و CS خروجی‌اند؛ MISO و INT ورودی (GPIO34 و GPIO35 فقط ورودی‌اند).
+// RST روی GPIO26 است (خروجی، و پایهٔ استرپ نیست): مقاومت 10k بالاکش بیرونی به 3.3V، فعال با LOW.
+// پالس را خود برنامه می‌زند و ETH.begin با rst=-1 تا درایور دوباره پالس نزند.
+// HAS_LAN 0 پالس ریست را حذف می‌کند؛ کلید کانفیگ همچنان GPIO39 خوانده می‌شود.
+// GPIO36 آزاد می‌ماند (فقط ورودی). برد بدون W5500: HAS_LAN را 0 کنید.
 #ifndef HAS_LAN
 #define HAS_LAN 1
+#endif
+// DS3231 on this board. The pin map is not in the repository, so the driver stays off.
+// Do not invent GPIOs here and do not copy another board's clock pins.
+#ifndef HAS_RTC
+#define HAS_RTC 0
 #endif
 static constexpr int8_t PIN_ETH_SCK  = 25;
 static constexpr int8_t PIN_ETH_MOSI = 33;
 static constexpr int8_t PIN_ETH_CS   = 32;
 static constexpr int8_t PIN_ETH_MISO = 35;
 static constexpr int8_t PIN_ETH_INT  = 34;
-static constexpr int8_t PIN_ETH_RST  = -1;
+static constexpr int8_t PIN_ETH_RST  = 26;
 static constexpr uint32_t LAN_LINK_WAIT_MS = 8000;           // حالت خودکار: این‌قدر منتظر کابل، بعد وای‌فای
 
 // -------------------------------------------------------------------------------------

@@ -44,7 +44,7 @@ if ($Ca) {
 }
 
 # Compress the page and scripts (the board sends index.html.gz / *.js.gz with Content-Encoding: gzip);
-# without it data\ plus the two Vazirmatn fonts would not fit in the 128 KB partition.
+# without it data\ would not fit in the 128 KB partition.
 foreach ($f in Get-ChildItem $fsDir -Recurse -File | Where-Object { $_.Extension -in '.html', '.js', '.css' }) {
   $src = [IO.File]::OpenRead($f.FullName)
   $dst = [IO.File]::Create($f.FullName + '.gz')

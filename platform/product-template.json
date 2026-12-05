@@ -4,8 +4,8 @@
       "key": "relay_1",
       "kind": "digital_output",
       "display_name": {
-        "fa": "رله ۱",
-        "en": "Relay 1"
+        "fa": "خروجی ۱",
+        "en": "Output 1"
       },
       "data_type": "bool",
       "access": "read_write",
@@ -25,8 +25,8 @@
       "key": "relay_2",
       "kind": "digital_output",
       "display_name": {
-        "fa": "رله ۲",
-        "en": "Relay 2"
+        "fa": "خروجی ۲",
+        "en": "Output 2"
       },
       "data_type": "bool",
       "access": "read_write",
@@ -46,8 +46,8 @@
       "key": "relay_3",
       "kind": "digital_output",
       "display_name": {
-        "fa": "رله ۳",
-        "en": "Relay 3"
+        "fa": "خروجی ۳",
+        "en": "Output 3"
       },
       "data_type": "bool",
       "access": "read_write",
@@ -67,8 +67,8 @@
       "key": "relay_4",
       "kind": "digital_output",
       "display_name": {
-        "fa": "رله ۴",
-        "en": "Relay 4"
+        "fa": "خروجی ۴",
+        "en": "Output 4"
       },
       "data_type": "bool",
       "access": "read_write",
@@ -88,8 +88,8 @@
       "key": "relay_5",
       "kind": "digital_output",
       "display_name": {
-        "fa": "رله ۵",
-        "en": "Relay 5"
+        "fa": "خروجی ۵",
+        "en": "Output 5"
       },
       "data_type": "bool",
       "access": "read_write",
@@ -109,8 +109,8 @@
       "key": "relay_6",
       "kind": "digital_output",
       "display_name": {
-        "fa": "رله ۶",
-        "en": "Relay 6"
+        "fa": "خروجی ۶",
+        "en": "Output 6"
       },
       "data_type": "bool",
       "access": "read_write",
@@ -130,8 +130,8 @@
       "key": "relay_7",
       "kind": "digital_output",
       "display_name": {
-        "fa": "رله ۷",
-        "en": "Relay 7"
+        "fa": "خروجی ۷",
+        "en": "Output 7"
       },
       "data_type": "bool",
       "access": "read_write",
@@ -151,8 +151,8 @@
       "key": "relay_8",
       "kind": "digital_output",
       "display_name": {
-        "fa": "رله ۸",
-        "en": "Relay 8"
+        "fa": "خروجی ۸",
+        "en": "Output 8"
       },
       "data_type": "bool",
       "access": "read_write",
@@ -342,5 +342,29 @@
         }
       ]
     }
-  ]
+  ],
+  "relays": {
+    "min_interval_ms": 100,
+    "stagger_ms": 30,
+    "power_on": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "interlock": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  }
 }

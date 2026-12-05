@@ -254,7 +254,7 @@ uint8_t sample() {
 }  // namespace
 
 void begin() {
-  pinMode(PIN_CONFIG, INPUT);                 // مقاومت 4.7k پایین‌کش بیرونی
+  pinMode(PIN_CONFIG, INPUT);                 // GPIO39: بدون پول داخلی، مقاومت 4.7k پایین‌کش بیرونی
   uint8_t votes[8] = {0};
   for (uint8_t n = 0; n < INPUT_BOOT_VOTES; n++) {
     uint8_t v = sample();

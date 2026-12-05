@@ -46,8 +46,19 @@ void otaStatus(const char* jobId, const char* status, const char* version, const
   cloud::publishKind("ota/status", body);
 }
 
+static bool lanFirmware(const char* url) {
+  if (strncmp(url, "http://", 7) != 0) return false;
+  const char* h = url + 7;
+  if (!strncmp(h, "10.", 3) || !strncmp(h, "192.168.", 8) || !strncmp(h, "127.", 4)) return true;
+  if (strncmp(h, "172.", 4) != 0) return false;
+  int n = atoi(h + 4);
+  const char* dot = strchr(h + 4, '.');
+  return n >= 16 && n <= 31 && dot != nullptr;
+}
+
 esp_http_client_handle_t open(const String& path, int& status, int64_t& length) {
-  String url = String(settings::cur.apiUrl) + path;
+  bool direct = path.startsWith("http://");          // the home hub, on the LAN, no bearer
+  String url = direct ? path : String(settings::cur.apiUrl) + path;
   esp_http_client_config_t c = {};
   c.url = url.c_str();
   c.timeout_ms = HUBAPI_TIMEOUT_MS;
@@ -59,8 +70,10 @@ esp_http_client_handle_t open(const String& path, int& status, int64_t& length) 
   }
   esp_http_client_handle_t h = esp_http_client_init(&c);
   if (!h) return nullptr;
-  String auth = String("Bearer ") + settings::deviceSecret();
-  esp_http_client_set_header(h, "Authorization", auth.c_str());
+  if (!direct) {
+    String auth = String("Bearer ") + settings::deviceSecret();
+    esp_http_client_set_header(h, "Authorization", auth.c_str());
+  }
   esp_http_client_set_header(h, "Accept", "application/json, application/octet-stream");
   if (esp_http_client_open(h, 0) != ESP_OK) {
     esp_http_client_cleanup(h);
@@ -209,7 +222,6 @@ void offerOta(const char* json, size_t len) {
   if (!*jobId) return;
   if (!settings::cur.otaEnabled) { otaStatus(jobId, "failed", nullptr, "updates disabled on the device"); return; }
   if (!strcmp(version, FW_VERSION)) { otaStatus(jobId, "installed", FW_VERSION, nullptr); return; }
-  if (!configured()) { otaStatus(jobId, "failed", nullptr, "no hub address (apiUrl) on the device"); return; }
   if (busy) return;                                  // the hub offers it again later
   xSemaphoreTake(offerMtx, portMAX_DELAY);
   strlcpy(offer.jobId, jobId, sizeof offer.jobId);
@@ -218,7 +230,9 @@ void offerOta(const char* json, size_t len) {
   strlcpy(offer.url, o["url"] | "", sizeof offer.url);
   offer.size = o["size"] | 0;
   xSemaphoreGive(offerMtx);
-  if (strlen(offer.sha256) != 64 || offer.url[0] != '/') {
+  bool lan = lanFirmware(offer.url);
+  if (!lan && !configured()) { otaStatus(jobId, "failed", nullptr, "no hub address (apiUrl) on the device"); return; }
+  if (strlen(offer.sha256) != 64 || (offer.url[0] != '/' && !lan)) {
     otaStatus(jobId, "failed", nullptr, "offer without sha256 or url");
     return;
   }

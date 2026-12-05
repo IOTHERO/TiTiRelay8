@@ -240,6 +240,8 @@ void startMdns() {
   }
   MDNS.addService("titiswitch", "tcp", listenPort);
   MDNS.addServiceTxt("titiswitch", "tcp", "id", String(settings::cur.deviceId));
+  MDNS.addServiceTxt("titiswitch", "tcp", "kind", "relay");
+  MDNS.addServiceTxt("titiswitch", "tcp", "name", String(settings::cur.deviceName));
   mdnsOn = true;
 }
 
@@ -260,21 +262,155 @@ void begin() {
 }
 
 void loop() {
-  if (!settings::cur.localEnabled || !settings::cur.deviceId[0]) return;
   if (!net::up()) return;
-  if (!server) {
-    startServer();
-    startMdns();
+  if (settings::cur.localEnabled && settings::cur.deviceId[0]) {
+    if (!server) {
+      startServer();
+      startMdns();
+    }
+    if (keyChanged) {
+      keyChanged = false;
+      for (Nonce& x : nonces) x.v[0] = 0;      // nonces of the old key end with it
+    }
   }
-  if (keyChanged) {
-    keyChanged = false;
-    for (Nonce& x : nonces) x.v[0] = 0;        // nonces of the old key end with it
-  }
+  watchHub();                                  // hub on this LAN, even when local control is off
 }
 
-// پیام config از هاب (از MQTT یا HTTP): {"type":"config","local":{enabled,key,version,port}}
+// A private IPv4 the server (or mDNS) named as this home's hub. Stored as the server named
+// "hub". The cloud address stays in the list and is used only while that hub is absent.
+static bool privateV4(const char* s) {
+  int a = -1, b = -1, c = -1, d = -1, n = 0;
+  if (!s || sscanf(s, "%d.%d.%d.%d%n", &a, &b, &c, &d, &n) != 4 || s[n]) return false;
+  auto ok = [](int x) { return x >= 0 && x <= 255; };
+  if (!ok(a) || !ok(b) || !ok(c) || !ok(d)) return false;
+  return a == 10 || (a == 192 && b == 168) || (a == 172 && b >= 16 && b <= 31);
+}
+
+static void pinHub(const char* host, int port) {
+  if (!privateV4(host)) return;
+  Settings next = settings::cur;
+  for (uint8_t i = 0; i < MAX_SERVERS; i++) {
+    if (!next.servers[i].enabled || strcmp(next.servers[i].host, host)) continue;
+    if (i == 0) return;
+    ServerCfg hub = next.servers[i];
+    for (uint8_t k = i; k > 0; k--) next.servers[k] = next.servers[k - 1];
+    next.servers[0] = hub;
+    settings::save(next);
+    return;
+  }
+  ServerCfg hub = {};
+  hub.enabled = true;
+  hub.proto = PROTO_PLATFORM;
+  strlcpy(hub.host, host, sizeof hub.host);
+  hub.port = (port > 0 && port < 65536) ? (uint16_t)port : 1883;
+  hub.tls = false;
+  hub.keepalive = next.servers[0].keepalive ? next.servers[0].keepalive : 30;
+  hub.qos = next.servers[0].qos;
+  strlcpy(hub.user, next.deviceId, sizeof hub.user);
+  strlcpy(hub.pass, next.servers[0].pass, sizeof hub.pass);
+  strlcpy(hub.name, "hub", sizeof hub.name);
+  for (int i = MAX_SERVERS - 1; i > 0; i--) next.servers[i] = next.servers[i - 1];
+  next.servers[0] = hub;
+  settings::save(next);
+}
+
+// پیام config از هاب (از MQTT یا HTTP): {"type":"config","local":{...},"names":{...}}
 // یا از هاب مرکزی ساختمان: {"type":"time","server_time":"<ISO UTC>","utc_offset_min":210}.
 // کلید تازه در NVS ذخیره می‌شود؛ nonceهای باز کلید قدیمی باطل می‌شوند. پورت جدید پس از ریست بعدی اعمال می‌شود.
+// names اسم دستگاه و هر کانال است؛ منو آن‌ها را ویرایش نمی‌کند.
+
+static void fitCopy(char* dst, size_t cap, const char* src) {
+  size_t i = 0;
+  while (src[i] && i + 1 < cap) {
+    uint8_t c = (uint8_t)src[i];
+    size_t n = 1;
+    if ((c & 0xE0) == 0xC0) n = 2;
+    else if ((c & 0xF0) == 0xE0) n = 3;
+    else if ((c & 0xF8) == 0xF0) n = 4;
+    if (i + n >= cap) break;
+    bool whole = true;
+    for (size_t k = 1; k < n; k++) if (((uint8_t)src[i + k] & 0xC0) != 0x80) whole = false;
+    if (!whole) break;
+    for (size_t k = 0; k < n; k++) dst[i + k] = src[i + k];
+    i += n;
+  }
+  dst[i] = 0;
+}
+
+static void applyNames(JsonObjectConst names) {
+  if (names.isNull()) return;
+  Settings next = settings::cur;
+  bool changed = false;
+  const char* device = names["device"] | "";
+  if (device[0]) {
+    char tmp[sizeof next.deviceName];
+    fitCopy(tmp, sizeof tmp, device);
+    if (strcmp(tmp, next.deviceName) != 0) {
+      strlcpy(next.deviceName, tmp, sizeof next.deviceName);
+      changed = true;
+    }
+  }
+  JsonArrayConst channels = names["channels"];
+  for (JsonVariantConst it : channels) {
+    int i = it["i"] | -1;
+    const char* name = it["name"] | "";
+    if (i < 0 || i >= RELAY_COUNT || !name[0]) continue;
+    char tmp[sizeof next.relayName[0]];
+    fitCopy(tmp, sizeof tmp, name);
+    if (strcmp(tmp, next.relayName[i]) != 0) {
+      strlcpy(next.relayName[i], tmp, sizeof next.relayName[i]);
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  String err;
+  if (!settings::validate(next, err) || !settings::save(next))
+    LOGW("local", "names not stored (%s)", err.c_str());
+  else LOGI("local", "names stored");
+}
+
+static void applyRelays(JsonObjectConst relays) {
+  if (relays.isNull()) return;
+  Settings next = settings::cur;
+  bool changed = false;
+  if (relays["minIntervalMs"].is<int>()) {
+    int v = relays["minIntervalMs"] | 0;
+    if (v < 0) v = 0;
+    if (v > 10000) v = 10000;
+    if (next.minIntervalMs != (uint16_t)v) { next.minIntervalMs = (uint16_t)v; changed = true; }
+  }
+  if (relays["staggerMs"].is<int>()) {
+    int v = relays["staggerMs"] | 0;
+    if (v < 0) v = 0;
+    if (v > 1000) v = 1000;
+    if (next.staggerMs != (uint16_t)v) { next.staggerMs = (uint16_t)v; changed = true; }
+  }
+  JsonArrayConst items = relays["items"];
+  for (JsonVariantConst it : items) {
+    int i = it["i"] | -1;
+    if (i < 0 || i >= RELAY_COUNT) continue;
+    if (it["powerOn"].is<int>()) {
+      int mode = it["powerOn"] | 0;
+      if (mode >= 0 && mode <= 2 && next.powerOn[i] != (uint8_t)mode) {
+        next.powerOn[i] = (uint8_t)mode;
+        changed = true;
+      }
+    }
+    if (it["interlock"].is<int>()) {
+      int partner = it["interlock"] | 0;
+      if (partner >= 0 && partner <= RELAY_COUNT && next.interlock[i] != (uint8_t)partner) {
+        next.interlock[i] = (uint8_t)partner;
+        changed = true;
+      }
+    }
+  }
+  if (!changed) return;
+  String err;
+  if (!settings::validate(next, err) || !settings::save(next))
+    LOGW("local", "relay settings not stored (%s)", err.c_str());
+  else LOGI("local", "relay settings stored");
+}
+
 void applyConfig(const char* json, size_t len) {
   JsonDocument doc;
   if (deserializeJson(doc, json, len)) return;
@@ -283,6 +419,23 @@ void applyConfig(const char* json, size_t len) {
     if (doc["utc_offset_min"].is<int>()) rules::setOffset(doc["utc_offset_min"].as<int>());
     return;
   }
+  JsonVariantConst link = doc["link"];
+  if (link.is<JsonObjectConst>() && link["order"].is<JsonArrayConst>() && link["order"].size()) {
+    const char* first = link["order"][0] | "";
+    Preferences pref;
+    if (pref.begin("loc", false)) {
+      pref.putBool("hub1st", strcmp(first, "hub") == 0);
+      pref.end();
+    }
+    const char* host = link["hub_host"] | "";
+    if (host[0]) pinHub(host, link["hub_port"] | 1883);
+    else if (!strcmp(first, "hub")) {
+      int n = MDNS.queryService("titihub", "tcp");
+      if (n > 0) pinHub(MDNS.address(0).toString().c_str(), MDNS.port(0) ? MDNS.port(0) : 1883);
+    }
+  }
+  if (doc["names"].is<JsonObjectConst>()) applyNames(doc["names"]);
+  if (doc["relays"].is<JsonObjectConst>()) applyRelays(doc["relays"]);
   JsonVariantConst l = doc["local"];
   if (!l.is<JsonObjectConst>()) return;
   bool enabled = l["enabled"] | false;
@@ -312,6 +465,117 @@ void applyConfig(const char* json, size_t len) {
 }
 
 bool keySet() { return keyLen == 32; }
+
+bool hubFirst() {
+  Preferences pref;
+  bool on = false;
+  if (pref.begin("loc", true)) { on = pref.getBool("hub1st", false); pref.end(); }
+  return on;
+}
+
+// One uplink. The cloud address stays in the server list. While a hub answers mDNS on this
+// LAN it is the only MQTT session; the cloud is used after the hold, after an auth refusal,
+// or when the advanced ignore preference is on. Internet loss is not a reason to leave the hub.
+static constexpr uint32_t HUB_HOLD_MS = 90000;
+static constexpr uint32_t HUB_QUERY_MS = 15000;
+static constexpr uint32_t HUB_SKIP_MS = 120000;
+
+static uint32_t hubQueryAt = 0;
+static uint32_t hubSeenAt = 0;
+static uint32_t hubMissAt = 0;          // first query that missed, after a sighting; 0 while the hub answers
+static uint32_t hubSkipUntil = 0;
+static bool noHub = false;
+static bool noHubLoaded = false;
+
+static void loadNoHub() {
+  if (noHubLoaded) return;
+  Preferences pref;
+  if (pref.begin("loc", true)) { noHub = pref.getBool("nohub", false); pref.end(); }
+  noHubLoaded = true;
+}
+
+void watchHub() {
+  if (!net::up()) return;
+  loadNoHub();
+  if (noHub) { hubSeenAt = 0; hubMissAt = 0; return; }
+  uint32_t now = millis();
+  if (hubQueryAt && (uint32_t)(now - hubQueryAt) < HUB_QUERY_MS) return;
+  hubQueryAt = now ? now : 1;
+  if (!mdnsOn) {
+    if (!settings::cur.hostname[0]) return;
+    startMdns();
+    if (!mdnsOn) return;
+  }
+  int n = MDNS.queryService("titihub", "tcp");
+  if (n <= 0) {
+    if (hubSeenAt && !hubMissAt) hubMissAt = now ? now : 1;
+    return;
+  }
+  hubMissAt = 0;
+  uint16_t prt = MDNS.port(0);
+  pinHub(MDNS.address(0).toString().c_str(), prt ? prt : 1883);
+  hubSeenAt = millis() ? millis() : 1;
+  if (!hubFirst()) {
+    Preferences pref;
+    if (pref.begin("loc", false)) { pref.putBool("hub1st", true); pref.end(); }
+  }
+}
+
+bool ignoreHub() {
+  loadNoHub();
+  return noHub;
+}
+
+void setIgnoreHub(bool on) {
+  loadNoHub();
+  if (noHubLoaded && noHub == on) return;
+  Preferences pref;
+  if (pref.begin("loc", false)) { pref.putBool("nohub", on); pref.end(); }
+  noHub = on;
+  noHubLoaded = true;
+  if (on) { hubSeenAt = 0; hubMissAt = 0; }
+}
+
+static bool hubSkipped() {
+  return hubSkipUntil && (int32_t)(millis() - hubSkipUntil) < 0;
+}
+
+void noteHubRefused() {
+  uint32_t until = millis() + HUB_SKIP_MS;
+  hubSkipUntil = until ? until : 1;
+}
+
+bool hubAlive() {
+  if (ignoreHub() || hubSkipped() || !hubSeenAt) return false;
+  if (hubMissAt && (uint32_t)(millis() - hubMissAt) >= HUB_HOLD_MS) return false;
+  return true;
+}
+
+bool leaveHub() {
+  if (ignoreHub() || hubSkipped()) return true;
+  if (!hubSeenAt || !hubMissAt) return false;
+  return (uint32_t)(millis() - hubMissAt) >= HUB_HOLD_MS;
+}
+
+int8_t hubServerIndex() {
+  for (uint8_t i = 0; i < MAX_SERVERS; i++) {
+    const ServerCfg& v = settings::cur.servers[i];
+    if (v.enabled && !strcmp(v.name, "hub")) return (int8_t)i;
+  }
+  return -1;
+}
+
+int8_t cloudServerIndex(int8_t from) {
+  for (uint8_t k = 1; k <= MAX_SERVERS; k++) {
+    int8_t i = (int8_t)((from + (int)k + MAX_SERVERS) % MAX_SERVERS);
+    const ServerCfg& v = settings::cur.servers[i];
+    if (!v.enabled || !strcmp(v.name, "hub")) continue;
+    return i;
+  }
+  return -1;
+}
+
+uint32_t keyRevision() { return keyVersion; }
 uint16_t port() { return listenPort; }
 
 String addr() {

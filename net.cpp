@@ -65,14 +65,18 @@ void onEvent(arduino_event_id_t event, arduino_event_info_t) {
 void startLan() {
   if (ethStarted || !wantLan()) return;
   const Settings& s = settings::cur;
-  if (PIN_ETH_RST >= 0) {                         // ریست تمیز تراشه، اگر سیمش روی برد هست
+  if (PIN_ETH_RST >= 0) {
+    // اول سطح را HIGH قفل کن، بعد پایه خروجی شود تا ریستِ فعال با LOW لحظه‌ای نیاید.
+    // مقاومت 10k بالاکش بیرونی همان سطح را نگه می‌دارد. ETH.begin با rst=-1 صدا می‌شود
+    // تا درایور دوباره این پایه را تکان ندهد. HAS_LAN 0 این تابع را اصلاً کامپایل نمی‌کند.
+    digitalWrite(PIN_ETH_RST, HIGH);
     pinMode(PIN_ETH_RST, OUTPUT);
     digitalWrite(PIN_ETH_RST, LOW);
     delay(10);
     digitalWrite(PIN_ETH_RST, HIGH);
     delay(50);
   }
-  ethStarted = ETH.begin(ETH_PHY_W5500, 1, PIN_ETH_CS, PIN_ETH_INT, PIN_ETH_RST, SPI3_HOST,
+  ethStarted = ETH.begin(ETH_PHY_W5500, 1, PIN_ETH_CS, PIN_ETH_INT, -1, SPI3_HOST,
                          PIN_ETH_SCK, PIN_ETH_MISO, PIN_ETH_MOSI);
   if (!ethStarted) {
     LOGE("lan", "W5500 did not start (not fitted or wiring): Wi-Fi only");
